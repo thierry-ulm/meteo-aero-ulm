@@ -1380,13 +1380,18 @@ def _generer_html_dossier_vol():
 with st.sidebar:
     st.divider()
     st.markdown("### 🖨️ Dossier de Vol")
-    if st.button("🖨️ Préparer & Imprimer le Dossier (PDF)", key="btn_prep_dossier", width='stretch'):
-        import pathlib as _pl_doc, webbrowser as _wb_doc
-        _html_doc = _generer_html_dossier_vol()
-        _doc_path = _pl_doc.Path(__file__).resolve().parent / f"Dossier_Vol_{oaci}.html"
-        _doc_path.write_text(_html_doc, encoding="utf-8")
-        os.startfile(str(_doc_path))
-        st.success(f"Dossier de vol {oaci} ouvert dans votre navigateur (Ctrl+P -> Enregistrer en PDF).")
+    if st.button("??? G?n?rer le Dossier de Vol", key="btn_prep_dossier", use_container_width=True):
+        st.session_state["dossier_pret_html"] = _generer_html_dossier_vol()
+        st.session_state["dossier_pret_oaci"] = oaci
+    if st.session_state.get("dossier_pret_html"):
+        st.download_button(
+            label=f"?? T?l?charger Dossier {st.session_state.get('dossier_pret_oaci', oaci)} (HTML/PDF)",
+            data=st.session_state["dossier_pret_html"],
+            file_name=f"Dossier_Vol_{st.session_state.get('dossier_pret_oaci', oaci)}.html",
+            mime="text/html",
+            use_container_width=True
+        )
+        st.caption("Ouvrez le fichier t?l?charg? puis faites Ctrl+P -> Enregistrer en PDF.")
 
     st.divider()
     with st.expander("🪪 Mes Espaces Pilote ULM", expanded=False):
