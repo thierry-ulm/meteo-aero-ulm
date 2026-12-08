@@ -961,12 +961,12 @@ def afficher_vac_et_notam(code_oaci, nom_terrain):
     _f_vac = _ex_vac.submit(charger_pdf_vac_sia, code_oaci) if (len(code_oaci) == 4 and code_oaci.isalpha()) else None
     _f_ulm = _ex_vac.submit(charger_pdf_basulm, code_oaci)
     _f_ntm = _ex_vac.submit(recuperer_notams_direct, code_oaci, 20) if (len(code_oaci) == 4 and code_oaci.isalpha()) else None
-    try:
-        pdf_vac = _f_vac.result(timeout=2) if _f_vac else None
-        pdf_ulm = _f_ulm.result(timeout=2)
-        _pre_notams = _f_ntm.result(timeout=2) if _f_ntm else []
-    except Exception:
-        pass
+    try: pdf_vac = _f_vac.result(timeout=6) if _f_vac else None
+    except Exception: pass
+    try: pdf_ulm = _f_ulm.result(timeout=6)
+    except Exception: pass
+    try: _pre_notams = _f_ntm.result(timeout=15) if _f_ntm else []
+    except Exception: pass
     _ex_vac.shutdown(wait=False)
 
     with col_vac:
