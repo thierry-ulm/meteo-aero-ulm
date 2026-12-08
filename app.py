@@ -1,4 +1,4 @@
-import sys, builtins; builtins.sys = sys
+﻿import sys, builtins; builtins.sys = sys
 import math
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=10):
+def _fetch_notams_cached(oaci, lat, lon, _v=15):
     import base64, uuid
     from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
@@ -863,6 +863,18 @@ def _fetch_notams_cached(oaci, lat, lon, _v=10):
             sess.headers.update(hdr)
             sess.get(f"https://{host_s}/sofia/pages/notamsearchaero.html", timeout=6, verify=False)
             vf = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
+            vf_7j = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT12:00:00Z")
+            r1_7j = sess.post(f"https://{host_s}/sofia", data=[
+                (":operation", "postAeroPibRequest"),
+                ("valid_from", vf_7j),
+                ("duration", "1200"),
+                ("traffic", traf),
+                ("aero[]", oaci),
+                ("uuid", str(uuid.uuid4())),
+                ("isFromSofia", "true")
+            ], timeout=12, verify=False)
+            if r1_7j.status_code == 200 and r1_7j.text.strip().startswith("{"):
+                res_local.extend(_parse_sofia_msg(r1_7j.json().get("status.message", "")))
             r1 = sess.post(f"https://{host_s}/sofia", data=[
                 (":operation", "postAeroPibRequest"),
                 ("valid_from", vf),
@@ -911,14 +923,14 @@ def _fetch_notams_cached(oaci, lat, lon, _v=10):
             out.append((it["num"], it["texte"]))
     return out
 
-def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=10):
+def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=15):
     oaci = str(code_oaci).strip().upper()
     if not (len(oaci) == 4 and oaci.isalpha()):
         return []
     if lat is None or lon is None:
         c = _coords_terrain(oaci)
         if c: lat, lon = c
-    res = _fetch_notams_cached(oaci, lat, lon, _v=10)
+    res = _fetch_notams_cached(oaci, lat, lon, _v=15)
     if not res:
         _fetch_notams_cached.clear()
     return res
@@ -994,6 +1006,9 @@ def afficher_vac_et_notam(code_oaci, nom_terrain):
                 st.success(f"✅ Aucun NOTAM actif signalé pour `{code_oaci}`.")
         else:
             st.info(f"`{code_oaci}` est une base ULM sans code OACI à 4 lettres : sélectionnez l'aérodrome OACI voisin pour voir ses NOTAM.")
+        if st.button("🔄 Actualiser les NOTAM", key=f"btn_refresh_notam_{code_oaci}", use_container_width=True):
+            _fetch_notams_cached.clear()
+            st.rerun()
         url_sofia = "https://sofia-briefing." + "aviation-civile.gouv.fr/sofia/pages/notamsearchaero.html"
         st.link_button(f"🇫🇷 NOTAM nationaux SIA France ({code_oaci})", url_sofia, use_container_width=True)
 
@@ -1051,9 +1066,9 @@ with st.expander("🧭 Préparation de Route, Carte TEMSI & Tracé", expanded=Tr
     with c_dep:
         dep_nav = st.text_input("Départ (OACI / ULM)", value="LFRC", key="nav_dep_rest").upper().strip()
     with c_arr:
-        arr_nav = st.text_input("Arriv?e (OACI / ULM)", value=oaci, key=f"nav_arr_{oaci}").upper().strip()
+        arr_nav = st.text_input("Arrivée (OACI / ULM)", value=oaci, key=f"nav_arr_{oaci}").upper().strip()
     with c_vit:
-        vp_kt = st.number_input("Vp croisière (kt)", min_value=45, max_value=200, value=85, step=5, key="nav_vp_rest")
+        vp_kt = st.number_input("Vp croisière (kt)", min_value=45, max_value=200, value=70, step=5, key="nav_vp_rest")
 
     if dep_nav in _dict_nav and arr_nav in _dict_nav:
         p1, p2 = _dict_nav[dep_nav], _dict_nav[arr_nav]
@@ -1380,18 +1395,13 @@ def _generer_html_dossier_vol():
 with st.sidebar:
     st.divider()
     st.markdown("### 🖨️ Dossier de Vol")
-    if st.button("??? G?n?rer le Dossier de Vol", key="btn_prep_dossier", use_container_width=True):
-        st.session_state["dossier_pret_html"] = _generer_html_dossier_vol()
-        st.session_state["dossier_pret_oaci"] = oaci
-    if st.session_state.get("dossier_pret_html"):
-        st.download_button(
-            label=f"?? T?l?charger Dossier {st.session_state.get('dossier_pret_oaci', oaci)} (HTML/PDF)",
-            data=st.session_state["dossier_pret_html"],
-            file_name=f"Dossier_Vol_{st.session_state.get('dossier_pret_oaci', oaci)}.html",
-            mime="text/html",
-            use_container_width=True
-        )
-        st.caption("Ouvrez le fichier t?l?charg? puis faites Ctrl+P -> Enregistrer en PDF.")
+    if st.button("🖨️ Préparer & Imprimer le Dossier (PDF)", key="btn_prep_dossier", width='stretch'):
+        import pathlib as _pl_doc, webbrowser as _wb_doc
+        _html_doc = _generer_html_dossier_vol()
+        _doc_path = _pl_doc.Path(__file__).resolve().parent / f"Dossier_Vol_{oaci}.html"
+        _doc_path.write_text(_html_doc, encoding="utf-8")
+        os.startfile(str(_doc_path))
+        st.success(f"Dossier de vol {oaci} ouvert dans votre navigateur (Ctrl+P -> Enregistrer en PDF).")
 
     st.divider()
     with st.expander("🪪 Mes Espaces Pilote ULM", expanded=False):
