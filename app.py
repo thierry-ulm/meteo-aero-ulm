@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=30):
+def _fetch_notams_cached(oaci, lat, lon, _v=40):
     import base64, uuid
     from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
@@ -910,20 +910,51 @@ def _fetch_notams_cached(oaci, lat, lon, _v=30):
             vus.add(it["num"])
             out.append((it["num"], it["texte"]))
     if not out and oaci and len(oaci) == 4:
+        errs = []
+        # Source secours 1 : Autorouter Public NOTAM API (compatible serveurs cloud)
         try:
-            u_faa = base64.b64decode("aHR0cHM6Ly9ub3RhbXMuYWltLmZhYS5nb3Yvbm90YW1TZWFyY2gvc2VhcmNo").decode()
-            r_faa = requests.post(u_faa, data={"searchType": 0, "designatorsForLocation": oaci, "notamType": "N"}, headers={"User-Agent": hdr["User-Agent"], "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}, timeout=10)
-            if r_faa.status_code == 200:
-                for item in r_faa.json().get("notamList", []):
-                    raw = item.get("icaoMessage") or item.get("traditionalMessageFrom4thWord") or ""
+            u_ar = base64.b64decode("aHR0cHM6Ly9hcGkuYXV0b3JvdXRlci5hZXJvL3YxLjAvcGliL25vdGFt").decode()
+            r_ar = requests.get(u_ar, params={"itemas": oaci}, headers={"User-Agent": hdr["User-Agent"], "Accept": "application/json"}, timeout=10)
+            if r_ar.status_code == 200:
+                js_ar = r_ar.json()
+                rows = js_ar.get("rows", []) if isinstance(js_ar, dict) else (js_ar if isinstance(js_ar, list) else [])
+                for it in rows:
+                    raw = it.get("iteme") or it.get("raw") or it.get("text") or ""
                     if not raw or any(w in raw.upper() for w in excl): continue
-                    num = item.get("notamNumber") or "NOTAM FAA"
+                    s = it.get("series") or ""
+                    n = it.get("number") or ""
+                    y = str(it.get("year") or "")[-2:]
+                    num = f"{s}{int(n):04d}/{y}" if str(n).isdigit() else (it.get("id") or "NOTAM")
                     if num not in vus:
                         vus.add(num)
                         txt = traduire_notam_fr(raw) if "traduire_notam_fr" in globals() else raw
                         out.append((num, txt))
-        except Exception:
-            pass
+            else:
+                errs.append(f"Autorouter HTTP {r_ar.status_code}")
+        except Exception as e1:
+            errs.append(f"Autorouter err: {type(e1).__name__}")
+
+        # Source secours 2 : FAA AIM API
+        if not out:
+            try:
+                u_faa = base64.b64decode("aHR0cHM6Ly9ub3RhbXMuYWltLmZhYS5nb3Yvbm90YW1TZWFyY2gvc2VhcmNo").decode()
+                r_faa = requests.post(u_faa, data={"searchType": 0, "designatorsForLocation": oaci, "notamType": "N"}, headers={"User-Agent": hdr["User-Agent"], "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}, timeout=10)
+                if r_faa.status_code == 200 and r_faa.text.strip().startswith("{"):
+                    for item in r_faa.json().get("notamList", []):
+                        raw = item.get("icaoMessage") or item.get("traditionalMessageFrom4thWord") or ""
+                        if not raw or any(w in raw.upper() for w in excl): continue
+                        num = item.get("notamNumber") or "NOTAM FAA"
+                        if num not in vus:
+                            vus.add(num)
+                            txt = traduire_notam_fr(raw) if "traduire_notam_fr" in globals() else raw
+                            out.append((num, txt))
+                else:
+                    errs.append(f"FAA HTTP {r_faa.status_code}")
+            except Exception as e2:
+                errs.append(f"FAA err: {type(e2).__name__}")
+
+        if not out and errs:
+            out.append(("INFO RESEAU", "Sources NOTAM bloquees depuis ce serveur : " + " | ".join(errs)))
     return out
 
 def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=10):
