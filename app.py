@@ -96,7 +96,7 @@ def charger_terrains(v=26):
     return base, f"Base complète ({len(base)} aérodromes & bases ULM)"
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def _fetch_pistes_online(oaci, lat=None, lon=None, _v=105):
+def _fetch_pistes_online(oaci, lat=None, lon=None, _v=110):
     import base64, math
     oaci = str(oaci).strip().upper()
     trouves = []
@@ -150,7 +150,7 @@ def _fetch_pistes_online(oaci, lat=None, lon=None, _v=105):
 
 def completer_pistes_aip(code_oaci, lat=None, lon=None):
     oaci = str(code_oaci).strip().upper()
-    trouves = _fetch_pistes_online(oaci, lat, lon, _v=105)
+    trouves = _fetch_pistes_online(oaci, lat, lon, _v=110)
     if not trouves:
         _fetch_pistes_online.clear()
         return []
@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=105):
+def _fetch_notams_cached(oaci, lat, lon, _v=110):
     import base64, uuid
     from datetime import datetime, timezone, timedelta
     import ssl, urllib3
@@ -898,6 +898,7 @@ def _fetch_notams_cached(oaci, lat, lon, _v=105):
                 ("uuid", str(uuid.uuid4())),
                 ("isFromSofia", "true")
             ], timeout=12, verify=False)
+            print("SOFIA_HTTP:", r1.status_code, r1.text[:120])
             if r1.status_code == 200 and r1.text.strip().startswith("{"):
                 res_local.extend(_parse_sofia_msg(r1.json().get("status.message", "")))
             if lat is not None and lon is not None:
@@ -937,14 +938,14 @@ def _fetch_notams_cached(oaci, lat, lon, _v=105):
             out.append((it["num"], it["texte"]))
     return out
 
-def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=105):
+def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=110):
     oaci = str(code_oaci).strip().upper()
     if not (len(oaci) == 4 and oaci.isalpha()):
         return []
     if lat is None or lon is None:
         c = _coords_terrain(oaci)
         if c: lat, lon = c
-    res = _fetch_notams_cached(oaci, lat, lon, _v=105)
+    res = _fetch_notams_cached(oaci, lat, lon, _v=110)
     if not res:
         _fetch_notams_cached.clear()
     return res
