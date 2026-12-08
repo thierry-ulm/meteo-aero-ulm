@@ -843,9 +843,9 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=50):
+def _fetch_notams_cached(oaci, lat, lon, _v=60):
     import base64, uuid
-    from datetime import datetime, timezone
+    from datetime import datetime, timezone, timedelta
     from concurrent.futures import ThreadPoolExecutor
     hdr = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -856,13 +856,13 @@ def _fetch_notams_cached(oaci, lat, lon, _v=50):
     out, vus = [], set()
     host_s = base64.b64decode("c29maWEtYnJpZWZpbmcuYXZpYXRpb24tY2l2aWxlLmdvdXYuZnI=").decode()
 
-    def _query_sofia(traf):
+    def _query_sofia(traf, offset_h=0):
         res_local = []
         try:
             sess = requests.Session()
             sess.headers.update(hdr)
             sess.get(f"https://{host_s}/sofia/pages/notamsearchaero.html", timeout=6, verify=False)
-            vf = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
+            vf = (datetime.now(timezone.utc) + timedelta(hours=offset_h)).strftime("%Y-%m-%dT%H:%M:00Z")
             r1 = sess.post(f"https://{host_s}/sofia", data=[
                 (":operation", "postAeroPibRequest"),
                 ("valid_from", vf),
@@ -898,10 +898,14 @@ def _fetch_notams_cached(oaci, lat, lon, _v=50):
             pass
         return res_local
 
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        f_v = ex.submit(_query_sofia, "V")
-        f_i = ex.submit(_query_sofia, "I")
-        items = f_v.result() + f_i.result()
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futures = []
+        for off in (0, 48, 120, 180, 240):
+            futures.append(ex.submit(_query_sofia, "V", off))
+            futures.append(ex.submit(_query_sofia, "I", off))
+        items = []
+        for f in futures:
+            items.extend(f.result())
 
     for it in items:
         if any(w in it["texte"].upper() for w in excl):
