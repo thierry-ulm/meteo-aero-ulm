@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=40):
+def _fetch_notams_cached(oaci, lat, lon, _v=50):
     import base64, uuid
     from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
@@ -866,7 +866,7 @@ def _fetch_notams_cached(oaci, lat, lon, _v=40):
             r1 = sess.post(f"https://{host_s}/sofia", data=[
                 (":operation", "postAeroPibRequest"),
                 ("valid_from", vf),
-                ("duration", "21600"),
+                ("duration", "1200"),
                 ("traffic", traf),
                 ("aero[]", oaci),
                 ("uuid", str(uuid.uuid4())),
@@ -879,7 +879,7 @@ def _fetch_notams_cached(oaci, lat, lon, _v=40):
                 r2 = sess.post(f"https://{host_s}/sofia", data=[
                     (":operation", "postAreaPibRequest"),
                     ("valid_from", vf),
-                    ("duration", "21600"),
+                    ("duration", "1200"),
                     ("traffic", traf),
                     ("fl_lower", "0"),
                     ("fl_upper", "999"),
