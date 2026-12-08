@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=25):
+def _fetch_notams_cached(oaci, lat, lon, _v=30):
     import base64, uuid
     from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
@@ -866,7 +866,7 @@ def _fetch_notams_cached(oaci, lat, lon, _v=25):
             r1 = sess.post(f"https://{host_s}/sofia", data=[
                 (":operation", "postAeroPibRequest"),
                 ("valid_from", vf),
-                ("duration", "1200"),
+                ("duration", "21600"),
                 ("traffic", traf),
                 ("aero[]", oaci),
                 ("uuid", str(uuid.uuid4())),
@@ -879,7 +879,7 @@ def _fetch_notams_cached(oaci, lat, lon, _v=25):
                 r2 = sess.post(f"https://{host_s}/sofia", data=[
                     (":operation", "postAreaPibRequest"),
                     ("valid_from", vf),
-                    ("duration", "1200"),
+                    ("duration", "21600"),
                     ("traffic", traf),
                     ("fl_lower", "0"),
                     ("fl_upper", "999"),
@@ -1068,7 +1068,7 @@ with st.expander("🧭 Préparation de Route, Carte TEMSI & Tracé", expanded=Tr
     with c_arr:
         arr_nav = st.text_input("Arriv?e (OACI / ULM)", value=oaci, key=f"nav_arr_{oaci}").upper().strip()
     with c_vit:
-        vp_kt = st.number_input("Vp croisière (kt)", min_value=45, max_value=200, value=85, step=5, key="nav_vp_rest")
+        vp_kt = st.number_input("Vp croisière (kt)", min_value=45, max_value=200, value=70, step=5, key="nav_vp_rest")
 
     if dep_nav in _dict_nav and arr_nav in _dict_nav:
         p1, p2 = _dict_nav[dep_nav], _dict_nav[arr_nav]
