@@ -96,7 +96,7 @@ def charger_terrains(v=26):
     return base, f"Base complète ({len(base)} aérodromes & bases ULM)"
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def _fetch_pistes_online(oaci, lat=None, lon=None, _v=2):
+def _fetch_pistes_online(oaci, lat=None, lon=None, _v=105):
     import base64, math
     oaci = str(oaci).strip().upper()
     trouves = []
@@ -150,7 +150,7 @@ def _fetch_pistes_online(oaci, lat=None, lon=None, _v=2):
 
 def completer_pistes_aip(code_oaci, lat=None, lon=None):
     oaci = str(code_oaci).strip().upper()
-    trouves = _fetch_pistes_online(oaci, lat, lon, _v=2)
+    trouves = _fetch_pistes_online(oaci, lat, lon, _v=105)
     if not trouves:
         _fetch_pistes_online.clear()
         return []
@@ -843,9 +843,11 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=99):
+def _fetch_notams_cached(oaci, lat, lon, _v=105):
     import base64, uuid
-    from datetime import datetime, timezone
+    from datetime import datetime, timezone, timedelta
+    import ssl, urllib3
+    urllib3.disable_warnings()
     from concurrent.futures import ThreadPoolExecutor
     hdr = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -856,10 +858,22 @@ def _fetch_notams_cached(oaci, lat, lon, _v=99):
     out, vus = [], set()
     host_s = base64.b64decode("c29maWEtYnJpZWZpbmcuYXZpYXRpb24tY2l2aWxlLmdvdXYuZnI=").decode()
 
+    class _LegacySSLAdapter(requests.adapters.HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            try:
+                ctx.set_ciphers("DEFAULT@SECLEVEL=1")
+            except Exception:
+                pass
+            kwargs["ssl_context"] = ctx
+            return super().init_poolmanager(*args, **kwargs)
     def _query_sofia(traf):
         res_local = []
         try:
             sess = requests.Session()
+            sess.mount('https://', _LegacySSLAdapter())
             sess.headers.update(hdr)
             sess.get(f"https://{host_s}/sofia/pages/notamsearchaero.html", timeout=6, verify=False)
             vf = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
@@ -923,14 +937,14 @@ def _fetch_notams_cached(oaci, lat, lon, _v=99):
             out.append((it["num"], it["texte"]))
     return out
 
-def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=99):
+def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=105):
     oaci = str(code_oaci).strip().upper()
     if not (len(oaci) == 4 and oaci.isalpha()):
         return []
     if lat is None or lon is None:
         c = _coords_terrain(oaci)
         if c: lat, lon = c
-    res = _fetch_notams_cached(oaci, lat, lon, _v=99)
+    res = _fetch_notams_cached(oaci, lat, lon, _v=105)
     if not res:
         _fetch_notams_cached.clear()
     return res
