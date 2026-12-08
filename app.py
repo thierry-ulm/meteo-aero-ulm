@@ -843,7 +843,7 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=20):
+def _fetch_notams_cached(oaci, lat, lon, _v=25):
     import base64, uuid
     from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
@@ -909,21 +909,14 @@ def _fetch_notams_cached(oaci, lat, lon, _v=20):
         if it["num"] not in vus and it["num"] != "NOTAM SIA":
             vus.add(it["num"])
             out.append((it["num"], it["texte"]))
-
     if not out and oaci and len(oaci) == 4:
         try:
             u_faa = base64.b64decode("aHR0cHM6Ly9ub3RhbXMuYWltLmZhYS5nb3Yvbm90YW1TZWFyY2gvc2VhcmNo").decode()
-            r_faa = requests.post(
-                u_faa,
-                data={"searchType": 0, "designatorsForLocation": oaci, "notamType": "N"},
-                headers={"User-Agent": hdr["User-Agent"], "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
-                timeout=10
-            )
+            r_faa = requests.post(u_faa, data={"searchType": 0, "designatorsForLocation": oaci, "notamType": "N"}, headers={"User-Agent": hdr["User-Agent"], "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}, timeout=10)
             if r_faa.status_code == 200:
                 for item in r_faa.json().get("notamList", []):
                     raw = item.get("icaoMessage") or item.get("traditionalMessageFrom4thWord") or ""
-                    if not raw or any(w in raw.upper() for w in excl):
-                        continue
+                    if not raw or any(w in raw.upper() for w in excl): continue
                     num = item.get("notamNumber") or "NOTAM FAA"
                     if num not in vus:
                         vus.add(num)
@@ -931,7 +924,6 @@ def _fetch_notams_cached(oaci, lat, lon, _v=20):
                         out.append((num, txt))
         except Exception:
             pass
-
     return out
 
 def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=10):
