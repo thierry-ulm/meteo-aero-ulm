@@ -843,9 +843,9 @@ def _parse_sofia_msg(msg_str):
     return res
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_notams_cached(oaci, lat, lon, _v=60):
+def _fetch_notams_cached(oaci, lat, lon, _v=99):
     import base64, uuid
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     from concurrent.futures import ThreadPoolExecutor
     hdr = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
@@ -856,13 +856,25 @@ def _fetch_notams_cached(oaci, lat, lon, _v=60):
     out, vus = [], set()
     host_s = base64.b64decode("c29maWEtYnJpZWZpbmcuYXZpYXRpb24tY2l2aWxlLmdvdXYuZnI=").decode()
 
-    def _query_sofia(traf, offset_h=0):
+    def _query_sofia(traf):
         res_local = []
         try:
             sess = requests.Session()
             sess.headers.update(hdr)
             sess.get(f"https://{host_s}/sofia/pages/notamsearchaero.html", timeout=6, verify=False)
-            vf = (datetime.now(timezone.utc) + timedelta(hours=offset_h)).strftime("%Y-%m-%dT%H:%M:00Z")
+            vf = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:00Z")
+            vf_7j = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT12:00:00Z")
+            r1_7j = sess.post(f"https://{host_s}/sofia", data=[
+                (":operation", "postAeroPibRequest"),
+                ("valid_from", vf_7j),
+                ("duration", "1200"),
+                ("traffic", traf),
+                ("aero[]", oaci),
+                ("uuid", str(uuid.uuid4())),
+                ("isFromSofia", "true")
+            ], timeout=12, verify=False)
+            if r1_7j.status_code == 200 and r1_7j.text.strip().startswith("{"):
+                res_local.extend(_parse_sofia_msg(r1_7j.json().get("status.message", "")))
             r1 = sess.post(f"https://{host_s}/sofia", data=[
                 (":operation", "postAeroPibRequest"),
                 ("valid_from", vf),
@@ -898,14 +910,10 @@ def _fetch_notams_cached(oaci, lat, lon, _v=60):
             pass
         return res_local
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futures = []
-        for off in (0, 48, 120, 180, 240):
-            futures.append(ex.submit(_query_sofia, "V", off))
-            futures.append(ex.submit(_query_sofia, "I", off))
-        items = []
-        for f in futures:
-            items.extend(f.result())
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_v = ex.submit(_query_sofia, "V")
+        f_i = ex.submit(_query_sofia, "I")
+        items = f_v.result() + f_i.result()
 
     for it in items:
         if any(w in it["texte"].upper() for w in excl):
@@ -913,62 +921,16 @@ def _fetch_notams_cached(oaci, lat, lon, _v=60):
         if it["num"] not in vus and it["num"] != "NOTAM SIA":
             vus.add(it["num"])
             out.append((it["num"], it["texte"]))
-    if not out and oaci and len(oaci) == 4:
-        errs = []
-        # Source secours 1 : Autorouter Public NOTAM API (compatible serveurs cloud)
-        try:
-            u_ar = base64.b64decode("aHR0cHM6Ly9hcGkuYXV0b3JvdXRlci5hZXJvL3YxLjAvcGliL25vdGFt").decode()
-            r_ar = requests.get(u_ar, params={"itemas": oaci}, headers={"User-Agent": hdr["User-Agent"], "Accept": "application/json"}, timeout=10)
-            if r_ar.status_code == 200:
-                js_ar = r_ar.json()
-                rows = js_ar.get("rows", []) if isinstance(js_ar, dict) else (js_ar if isinstance(js_ar, list) else [])
-                for it in rows:
-                    raw = it.get("iteme") or it.get("raw") or it.get("text") or ""
-                    if not raw or any(w in raw.upper() for w in excl): continue
-                    s = it.get("series") or ""
-                    n = it.get("number") or ""
-                    y = str(it.get("year") or "")[-2:]
-                    num = f"{s}{int(n):04d}/{y}" if str(n).isdigit() else (it.get("id") or "NOTAM")
-                    if num not in vus:
-                        vus.add(num)
-                        txt = traduire_notam_fr(raw) if "traduire_notam_fr" in globals() else raw
-                        out.append((num, txt))
-            else:
-                errs.append(f"Autorouter HTTP {r_ar.status_code}")
-        except Exception as e1:
-            errs.append(f"Autorouter err: {type(e1).__name__}")
-
-        # Source secours 2 : FAA AIM API
-        if not out:
-            try:
-                u_faa = base64.b64decode("aHR0cHM6Ly9ub3RhbXMuYWltLmZhYS5nb3Yvbm90YW1TZWFyY2gvc2VhcmNo").decode()
-                r_faa = requests.post(u_faa, data={"searchType": 0, "designatorsForLocation": oaci, "notamType": "N"}, headers={"User-Agent": hdr["User-Agent"], "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}, timeout=10)
-                if r_faa.status_code == 200 and r_faa.text.strip().startswith("{"):
-                    for item in r_faa.json().get("notamList", []):
-                        raw = item.get("icaoMessage") or item.get("traditionalMessageFrom4thWord") or ""
-                        if not raw or any(w in raw.upper() for w in excl): continue
-                        num = item.get("notamNumber") or "NOTAM FAA"
-                        if num not in vus:
-                            vus.add(num)
-                            txt = traduire_notam_fr(raw) if "traduire_notam_fr" in globals() else raw
-                            out.append((num, txt))
-                else:
-                    errs.append(f"FAA HTTP {r_faa.status_code}")
-            except Exception as e2:
-                errs.append(f"FAA err: {type(e2).__name__}")
-
-        if not out and errs:
-            out.append(("INFO RESEAU", "Sources NOTAM bloquees depuis ce serveur : " + " | ".join(errs)))
     return out
 
-def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=10):
+def recuperer_notams_direct(code_oaci, v_notam=20, lat=None, lon=None, _v=99):
     oaci = str(code_oaci).strip().upper()
     if not (len(oaci) == 4 and oaci.isalpha()):
         return []
     if lat is None or lon is None:
         c = _coords_terrain(oaci)
         if c: lat, lon = c
-    res = _fetch_notams_cached(oaci, lat, lon, _v=10)
+    res = _fetch_notams_cached(oaci, lat, lon, _v=99)
     if not res:
         _fetch_notams_cached.clear()
     return res
@@ -1044,6 +1006,9 @@ def afficher_vac_et_notam(code_oaci, nom_terrain):
                 st.success(f"✅ Aucun NOTAM actif signalé pour `{code_oaci}`.")
         else:
             st.info(f"`{code_oaci}` est une base ULM sans code OACI à 4 lettres : sélectionnez l'aérodrome OACI voisin pour voir ses NOTAM.")
+        if st.button("🔄 Actualiser les NOTAM", key=f"btn_refresh_notam_{code_oaci}", use_container_width=True):
+            _fetch_notams_cached.clear()
+            st.rerun()
         url_sofia = "https://sofia-briefing." + "aviation-civile.gouv.fr/sofia/pages/notamsearchaero.html"
         st.link_button(f"🇫🇷 NOTAM nationaux SIA France ({code_oaci})", url_sofia, use_container_width=True)
 
@@ -1101,7 +1066,7 @@ with st.expander("🧭 Préparation de Route, Carte TEMSI & Tracé", expanded=Tr
     with c_dep:
         dep_nav = st.text_input("Départ (OACI / ULM)", value="LFRC", key="nav_dep_rest").upper().strip()
     with c_arr:
-        arr_nav = st.text_input("Arriv?e (OACI / ULM)", value=oaci, key=f"nav_arr_{oaci}").upper().strip()
+        arr_nav = st.text_input("Arrivée (OACI / ULM)", value=oaci, key=f"nav_arr_{oaci}").upper().strip()
     with c_vit:
         vp_kt = st.number_input("Vp croisière (kt)", min_value=45, max_value=200, value=70, step=5, key="nav_vp_rest")
 
@@ -1430,18 +1395,13 @@ def _generer_html_dossier_vol():
 with st.sidebar:
     st.divider()
     st.markdown("### 🖨️ Dossier de Vol")
-    if st.button("??? G?n?rer le Dossier de Vol", key="btn_prep_dossier", use_container_width=True):
-        st.session_state["dossier_pret_html"] = _generer_html_dossier_vol()
-        st.session_state["dossier_pret_oaci"] = oaci
-    if st.session_state.get("dossier_pret_html"):
-        st.download_button(
-            label=f"?? T?l?charger Dossier {st.session_state.get('dossier_pret_oaci', oaci)} (HTML/PDF)",
-            data=st.session_state["dossier_pret_html"],
-            file_name=f"Dossier_Vol_{st.session_state.get('dossier_pret_oaci', oaci)}.html",
-            mime="text/html",
-            use_container_width=True
-        )
-        st.caption("Ouvrez le fichier t?l?charg? puis faites Ctrl+P -> Enregistrer en PDF.")
+    if st.button("🖨️ Préparer & Imprimer le Dossier (PDF)", key="btn_prep_dossier", width='stretch'):
+        import pathlib as _pl_doc, webbrowser as _wb_doc
+        _html_doc = _generer_html_dossier_vol()
+        _doc_path = _pl_doc.Path(__file__).resolve().parent / f"Dossier_Vol_{oaci}.html"
+        _doc_path.write_text(_html_doc, encoding="utf-8")
+        os.startfile(str(_doc_path))
+        st.success(f"Dossier de vol {oaci} ouvert dans votre navigateur (Ctrl+P -> Enregistrer en PDF).")
 
     st.divider()
     with st.expander("🪪 Mes Espaces Pilote ULM", expanded=False):
